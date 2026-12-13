@@ -131,3 +131,21 @@ test('proposals for identifiers absent from the unit are ignored', () => {
   const r = rename('const a=1', { notHere: 'x' });
   assert.equal(r.changed, false);
 });
+
+test('hoisted var referenced before its declaration resolves to the same binding', () => {
+  const r = rename('function f(){g();var g=1;return g}', { g: 'counter', f: 'run' });
+  assert.equal(r.code, 'function run(){counter();var counter=1;return counter}');
+  stillValid(r);
+});
+
+test('named class expressions keep their inner binding consistent', () => {
+  const r = rename('const C=class Named{m(){return Named}}', { C: 'Widget', Named: 'WidgetClass', m: 'make' });
+  assert.match(r.code, /class WidgetClass\{m\(\)\{return WidgetClass\}\}/);
+  stillValid(r);
+});
+
+test('optional chaining does not rename property names', () => {
+  const r = rename('function f(e){const a=b?.c?.d(e)}', { a: 'out', e: 'arg', f: 'run' });
+  assert.equal(r.code, 'function run(arg){const out=b?.c?.d(arg)}');
+  stillValid(r);
+});
