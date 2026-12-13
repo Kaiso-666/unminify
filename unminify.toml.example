@@ -5,10 +5,3 @@ file = "qwen2.5-coder-1.5b-instruct-q5_k_m.gguf"   # 1.29 GB, best fit for 6 GB 
 context = 4096
 temperature = 0.1
 host = "http://127.0.0.1:8099"
-
-[models.qwenx-fast]
-repo = "Qwen/Qwen2.5-Coder-1.5B-Instruct-GGUF"
-file = "qwen2.5-coder-1.5b-instruct-q4_k_m.gguf"   # 1.12 GB fallback
-context = 4096
-temperature = 0.1
-host = "http://127.0.0.1:8099"

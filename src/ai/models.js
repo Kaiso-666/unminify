@@ -10,19 +10,11 @@ import { parseToml } from '../util/toml.js';
 export const BUILTIN = {
   qwenx: {
     repo: 'Qwen/Qwen2.5-Coder-1.5B-Instruct-GGUF',
-    file: 'qwen2.5-coder-1.5b-instruct-q5_k_m.gguf',
-    context: 4096,
-    temperature: 0.1,
-    runtime: 'llamacpp',
-    note: 'best quality that fits the 6 GB target (1.29 GB weights)',
-  },
-  'qwenx-fast': {
-    repo: 'Qwen/Qwen2.5-Coder-1.5B-Instruct-GGUF',
     file: 'qwen2.5-coder-1.5b-instruct-q4_k_m.gguf',
     context: 4096,
     temperature: 0.1,
     runtime: 'llamacpp',
-    note: 'lower-memory fallback (1.12 GB weights)',
+    note: 'Q4_K_M: KleidiAI-accelerated on this SoC (Q5_K is not), 1.12 GB weights',
   },
 };
 

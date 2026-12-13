@@ -135,10 +135,9 @@ temperature = 0.1
 
 ### Chosen model for this device
 
-`qwenx` = **Qwen2.5-Coder-1.5B-Instruct Q5_K_M** (1.29 GB). It is the best quality that still
-fits the 6 GB target: 3B Q4_K_M needs ~2.1 GB of weights and swaps on a 720G, while 1.5B Q6/Q8
-leave no headroom for the KV cache and Android itself. `qwenx-fast` (Q4_K_M, 1.12 GB) is the
-lower-memory fallback.
+`qwenx` = **Qwen2.5-Coder-1.5B-Instruct Q4_K_M** (1.12 GB). Q4_K is
+KleidiAI-accelerated on this SoC while Q5_K is not, so Q4_K_M is both smaller and faster at
+equal-or-better speed than larger quants; 3B needs ~2.1 GB of weights and swaps on a 720G.
 
 ```bash
 pkg install llama-cpp
