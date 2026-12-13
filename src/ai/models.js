@@ -33,7 +33,14 @@ export async function loadConfig(cwd = process.cwd()) {
       layers.push(p);
     } catch { /* absent is fine */ }
   }
-  return { models, layers };
+  let defaultModel = null;
+  for (const p of layers) {
+    try {
+      const cfg = parseToml(await fs.readFile(p, 'utf8'));
+      defaultModel = cfg.default_model || cfg.defaultModel || defaultModel;
+    } catch { /* unreadable layer already ignored above */ }
+  }
+  return { models, defaultModel, layers };
 }
 
 export function modelPath(alias, cfg) {

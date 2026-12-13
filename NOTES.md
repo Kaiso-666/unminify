@@ -48,6 +48,19 @@ with interfaces for 4–6.
 - Determinism + idempotence covered by tests; already-readable names are never churned.
 - Known limit: `this._0x...` fields and method names stay (public shape / validator identity).
 
+## Zero-setup packaging (v0.2)
+- `src/ai/autosetup.js`: `unminify rename` resolves the default model, downloads it once
+  (mirror fallback + LFS SHA-256), starts `llama-server` on a free port, and stops it at exit.
+  Failure of any step degrades to the offline semantic engine with a warning.
+- `resolveAlias`: `-m` > `default_model` in config > `qwenx`.
+- `which()` + `pickPort()` + `serverAlive()` are unit-tested; spawn is fixed-argv, no shell.
+- `unminify rename` with no target names the current directory into `./renamed`.
+- Auto mode asks the model only about bindings the semantic engine left unnamed; `--llm-override`
+  restores model-first behavior and `--rename llm` implies it.
+- Installed globally with `npm install -g .`; `package.json` now ships bin/src/scripts/docs only.
+- Fixed: with a backend attached, units fully covered by semantic names were never applied
+  because the empty-symbol group skipped the whole apply step.
+
 ## Next
 - Bundler-aware deobfuscation (Webpack module table extraction, string-array folding).
 - Per-chunk analysis cache beyond file-hash resume.

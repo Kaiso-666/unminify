@@ -6,21 +6,28 @@ import readline from 'node:readline/promises';
 import { run } from './pipeline/run.js';
 import { loadConfig, modelStatus, modelPath, downloadModel, inspectGguf } from './ai/models.js';
 import { createBackend } from './ai/backend.js';
+import { setupNaming } from './ai/autosetup.js';
 import { fmtBytes, table, bold } from './util/log.js';
 import { makeLog } from './util/log.js';
 
-const VERSION = '0.1.0';
+const VERSION = '0.2.0';
 
 const HELP = `unminify ${VERSION} — dependency-aware source reconstruction with local models
 
 USAGE
-  unminify <file|dir> [options]
+  unminify rename [target]      name the current dir (or target); default model, zero setup
+  unminify <file|dir> [options] static + semantic pipeline
   unminify models <list|download|inspect|benchmark> [alias]
   unminify --report [--output DIR]
 
+'unminify rename' starts the default model server on demand and downloads the
+model once if it is missing (use --no-download or UNMINIFY_NO_DOWNLOAD=1 to stay
+offline). Without a reachable model it falls back to offline semantic naming.
+
 OPTIONS
   -o, --output DIR             output root (default ./restored)
-  -m, --model ALIAS            model alias from config (default: none = static only)
+  -m, --model ALIAS            model alias; rename defaults to auto (installed qwenx)
+      --no-download            never fetch missing model weights
       --dependency-policy P    ask | allow | deny (default ask)
       --allow-dir DIR          extra directory allowed for dependency reads (repeatable)
   -j, --jobs N                 worker count (only 1 is memory-safe on this device)
@@ -37,30 +44,31 @@ OPTIONS
       --rename-exports         allow renaming exported bindings (breaks API names)
       --indent N               indent width for reindent (default 2)
       --chunk-chars N          target chunk size for model calls (default 4000)
+      --llm-override           let the model override high-confidence semantic names
+      --keep-server            leave llama-server running after the job
+      --port N                 llama-server port (default 8099, first free)
       --json                   machine-readable summary
   -q, --quiet                  suppress info logs
   -h, --help
   -v, --version
 `;
 
-export async function main(argv) {
-  const args = argv.slice(2);
-  if (!args.length) { process.stdout.write(HELP); return 0; }
-
+export function parseArgs(argv) {
   const opts = { indent: 2, chunkChars: 4000, allowDirs: [] };
   const pos = [];
   let reportOnly = false;
+  let action = null;
 
-  for (let i = 0; i < args.length; i++) {
-    const a = args[i];
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
     const need = (name) => {
-      const v = args[++i];
+      const v = argv[++i];
       if (v === undefined) throw new Error(`missing value for ${name}`);
       return v;
     };
     switch (a) {
-      case '-h': case '--help': process.stdout.write(HELP); return 0;
-      case '-v': case '--version': process.stdout.write(`unminify ${VERSION}\n`); return 0;
+      case '-h': case '--help': action = 'help'; break;
+      case '-v': case '--version': action = 'version'; break;
       case '-o': case '--output': opts.output = need(a); break;
       case '-m': case '--model': opts.model = need(a); break;
       case '--dependency-policy': opts.policy = need(a); break;
@@ -80,6 +88,10 @@ export async function main(argv) {
       case '--rename-exports': opts.renameExports = true; break;
       case '--indent': opts.indent = Number(need(a)); break;
       case '--chunk-chars': opts.chunkChars = Number(need(a)); break;
+      case '--no-download': opts.noDownload = true; break;
+      case '--keep-server': opts.keepServer = true; break;
+      case '--port': opts.port = Number(need(a)); break;
+      case '--llm-override': opts.llmOverride = true; break;
       case '--json': opts.json = true; break;
       case '-q': case '--quiet': opts.quiet = true; break;
       default:
@@ -87,19 +99,29 @@ export async function main(argv) {
         pos.push(a);
     }
   }
+  return { opts, pos, reportOnly, action };
+}
+
+export async function main(argv) {
+  const { opts, pos, reportOnly, action } = parseArgs(argv.slice(2));
+  if (action === 'help' || argv.length <= 2) { process.stdout.write(HELP); return 0; }
+  if (action === 'version') { process.stdout.write(`unminify ${VERSION}\n`); return 0; }
 
   const log = makeLog(opts);
   const cfg = await loadConfig();
 
   if (pos[0] === 'models') return await modelsCmd(pos.slice(1), { cfg, log, opts });
 
-  // `unminify rename <target>` = semantic renaming with a rename-oriented output dir
+  // `unminify rename [target]` = naming run on the current directory by default.
+  // Model is implicit: the configured default (qwenx), downloaded and served on demand.
+  let namingCmd = false;
   if (pos[0] === 'rename') {
     pos.shift();
-    if (!pos[0]) throw new Error('rename needs a file or directory');
-    opts.rename = 'semantic';
+    namingCmd = true;
+    if (!opts.rename) opts.rename = 'auto';
     if (!opts.output) opts.output = 'renamed';
   }
+  if (!pos[0] && namingCmd) pos[0] = '.';
 
   if (reportOnly) {
     const dir = path.resolve(opts.output || 'restored');
@@ -117,13 +139,36 @@ export async function main(argv) {
   opts.confirm = await makeConfirmer(opts);
   opts.log = log;
 
+  // Model setup: `rename` implies the default model. Missing weights are fetched
+  // once; a missing runtime or download failure degrades to semantic naming.
+  let served = null;
+  const realModel = (m) => m && !['none', 'off', 'mock'].includes(m);
+  if (namingCmd && opts.model === undefined && opts.rename !== 'off' && opts.rename !== 'semantic') opts.model = 'auto';
+  if ((opts.model === 'auto' || realModel(opts.model)) && opts.rename !== 'off') {
+    if (!realModel(opts.model) && opts.model !== 'auto') opts.model = 'auto';
+    if (opts.dryRun) {
+      opts.model = 'none';
+      log.info('dry run: not downloading or starting a model server');
+    } else {
+      const allowDownload = !opts.noDownload && process.env.UNMINIFY_NO_DOWNLOAD !== '1';
+      const naming = await setupNaming({ model: 'auto', cfg, log, allowDownload, port: opts.port, keepServer: opts.keepServer });
+      if (naming) {
+        opts.model = naming.alias;
+        served = naming.server;
+      } else {
+        opts.model = 'none';
+      }
+    }
+  }
+
   const t0 = Date.now();
-  const { ctx, totals, backend } = await run({
-    ...opts,
-    target,
-    cfg,
-    log,
-  });
+  let result;
+  try {
+    result = await run({ ...opts, target, cfg, log });
+  } finally {
+    if (served && !opts.keepServer) await served.stop();
+  }
+  const { ctx, totals, backend } = result;
 
   if (opts.json) {
     process.stdout.write(JSON.stringify({ totals, backend: backend && backend.describe ? backend.describe() : null, files: ctx.files.map((f) => ({ path: f.rel, status: f.status, renames: f.renames.length })), deps: { unresolved: ctx.depsUnresolved.length, denied: ctx.depsDenied.length } }, null, 2) + '\n');

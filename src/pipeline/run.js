@@ -17,7 +17,7 @@ import { createBackend } from '../ai/backend.js';
 import { semanticRenames, semanticEligible } from '../naming/engine.js';
 import { writeFileIn, writeJson, safeRel, buildManifest, buildSymbols, buildDependencies, buildConfidence, buildNames, buildReport, buildUnminifyMd } from '../output.js';
 
-const VERSION = '0.1.0';
+const VERSION = '0.2.0';
 const MAX_UNIT_MERGE = 12;
 
 export async function run(opts) {
@@ -327,17 +327,25 @@ async function processFile(f, env) {
     for (const g of groups) {
       const syms = [];
       const seen = new Set();
+      // In auto mode the semantic engine speaks first: the model is asked only
+      // about bindings it left unnamed. `--rename llm` or --llm-override reverses that.
+      const gapsOnly = !opts.llmOverride && renameMode === 'auto';
       for (const u of g) {
         if (u.error) continue;
         for (const s of u.symbols) {
           if (seen.has(s.name)) continue;
           if (!whole && s.program) continue; // split mode never renames program-scope bindings
-          seen.add(s.name);
           const hint = sem && sem.byUnit.get(u) && sem.byUnit.get(u).get(s.name);
+          if (hint && gapsOnly) continue;
+          seen.add(s.name);
           syms.push(hint ? { ...s, hint } : s);
         }
       }
-      if (!syms.length) continue;
+      if (!syms.length) {
+        // semantic already named everything in this group: apply it, do not call the model
+        for (const u of g) if (!u.error) applyUnit(u, sem && sem.byUnit.get(u), 'semantic');
+        continue;
+      }
       let res;
       try {
         res = await backend.suggest({
@@ -350,6 +358,7 @@ async function processFile(f, env) {
         await audit({ op: 'model', file: f.rel, symbols: syms.length, proposed: Object.keys(res.renames || {}).length });
       } catch (e) {
         log.warn(`model call failed on ${f.rel}: ${e.message}`);
+        for (const u of g) if (!u.error) applyUnit(u, sem && sem.byUnit.get(u), 'semantic');
         continue;
       }
       const proposals = res.renames || {};

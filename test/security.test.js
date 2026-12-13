@@ -17,12 +17,24 @@ test('no execution primitives in the engine source', async () => {
     }
   };
   await walk(dir);
+  // autosetup spawns the trusted llama-server binary; that is not execution of input,
+  // and it is the only module allowed to import child_process.
+  const SPAWN_ALLOWED = path.resolve('src/ai/autosetup.js');
   for (const f of files) {
     const s = await fs.readFile(f, 'utf8');
     // strip comments before checking, so prose does not trip the scan
     const code = s.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
-    assert.doesNotMatch(code, /child_process|execSync|spawnSync|\beval\s*\(|new\s+Function\s*\(/, `${f} contains an execution primitive`);
+    const spawnPattern = path.resolve(f) === SPAWN_ALLOWED ? /execSync|spawnSync|\beval\s*\(|new\s+Function\s*\(/ : /child_process|execSync|spawnSync|\beval\s*\(|new\s+Function\s*\(/;
+    assert.doesNotMatch(code, spawnPattern, `${f} contains an execution primitive`);
   }
+});
+
+test('server spawn is fixed-argv, no shell, trusted binary only', async () => {
+  const code = await fs.readFile(path.resolve('src/ai/autosetup.js'), 'utf8');
+  assert.match(code, /which\('llama-server'\)/);
+  assert.match(code, /spawn\(bin, args, \{ stdio:/);
+  assert.doesNotMatch(code, /shell:\s*true/);
+  assert.doesNotMatch(code, /execSync|spawnSync/);
 });
 
 test('prompt text cannot smuggle rename maps into the pipeline', () => {

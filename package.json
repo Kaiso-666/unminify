@@ -1,6 +1,6 @@
 {
   "name": "unminify",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "type": "module",
   "bin": {
     "unminify": "./bin/unminify.js"
@@ -13,5 +13,32 @@
   },
   "dependencies": {
     "acorn": "^8.15.0"
-  }
+  },
+  "description": "Dependency-aware JavaScript source reconstruction with offline semantic renaming and an optional local model",
+  "keywords": [
+    "unminify",
+    "deobfuscate",
+    "javascript",
+    "ast",
+    "rename",
+    "llm",
+    "llama.cpp",
+    "source-map"
+  ],
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Kaiso-666/unminify.git"
+  },
+  "homepage": "https://github.com/Kaiso-666/unminify",
+  "bugs": {
+    "url": "https://github.com/Kaiso-666/unminify/issues"
+  },
+  "files": [
+    "bin/",
+    "src/",
+    "scripts/",
+    "README.md",
+    "LICENSE"
+  ]
 }

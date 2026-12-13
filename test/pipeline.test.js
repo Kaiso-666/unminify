@@ -17,7 +17,7 @@ const runFixture = (out, extra = {}) => run({
 test('end to end with mock model: renamed, validated, documented', async () => {
   const out = await tmp();
   const { ctx, totals } = await run({
-    target: fixture, output: out, model: 'mock', cfg: { models: {} }, log, policy: 'deny',
+    target: fixture, output: out, model: 'mock', cfg: { models: {} }, log, policy: 'deny', rename: 'llm',
   });
   const app = ctx.files.find((f) => f.rel.endsWith('app.min.js'));
   assert.equal(app.status, 'restored');
@@ -65,7 +65,7 @@ test('static mode never invents names when renaming is off', async () => {
 
 test('dry run writes nothing', async () => {
   const out = path.join(await tmp(), 'nested');
-  const { ctx, totals } = await run({ target: fixture, output: out, model: 'mock', cfg: { models: {} }, log, policy: 'deny', dryRun: true });
+  const { ctx, totals } = await run({ target: fixture, output: out, model: 'mock', cfg: { models: {} }, log, policy: 'deny', rename: 'llm', dryRun: true });
   assert.ok(totals.files > 0);
   assert.ok(ctx.files.length > 0);
   await assert.rejects(fs.access(out));

@@ -12,20 +12,34 @@ which are then re-checked against the AST before anything is written.
 | area | state |
 | --- | --- |
 | Phase 1 static pipeline (scan, detect, source maps, split, reindent, deps) | implemented |
-| Phase 2 model backend (llama.cpp HTTP, aliases, download, GGUF inspect, benchmark) | implemented, **model run not verified on this device** |
+| Phase 2 model backend (llama.cpp HTTP, auto-download, auto-serve, GGUF inspect, benchmark) | implemented and measured on-device |
 | Phase 2b semantic renaming (offline, no model) | implemented — see below |
 | Phase 3 dependency permission policy + project symbol/dep graph | implemented (`ask`/`allow`/`deny`, enforced in the filesystem layer) |
 | Phase 4 validation, confidence, resume, reports, crash-safe state | implemented |
 | Phase 5 Android memory discipline (unit-split, 900 MB test, no whole-file AST > 1 MB) | implemented, measured below |
 | Phase 6 Lua/Python/TS/Java parsers | not implemented: those files are copied verbatim and flagged |
 
+## Install
+
+Termux / Android:
+
+```bash
+pkg install nodejs llama-cpp
+git clone https://github.com/Kaiso-666/unminify.git && cd unminify
+npm install
+npm install -g .          # -> /data/data/com.termux/files/usr/bin/unminify
+```
+
+Any Linux with Node ≥ 20 works the same (`llama-server` optional; without it the offline
+semantic engine still runs).
+
 ## Usage
 
 ```bash
-unminify app.min.js                     # static format + semantic names + dependency report
-unminify rename ./project -o ./named    # semantic renaming only
-unminify ./project -o ./restored        # whole tree
-unminify app.min.js --model qwenx       # + local model name proposals
+unminify rename                 # name the current directory -> ./renamed; zero setup
+unminify rename ./project -o ./named
+unminify app.min.js             # static format + semantic names + dependency report
+unminify ./project -o ./restored
 unminify ./project --dependency-policy ask
 unminify ./project --resume --report
 unminify ./project --dry-run
@@ -34,6 +48,19 @@ unminify models download qwenx
 unminify models inspect qwenx
 unminify models benchmark qwenx
 ```
+
+`unminify rename` needs no arguments and no running server:
+
+1. resolves the default model (`qwenx`, overridable with `-m` or `default_model` in config);
+2. downloads it from Hugging Face once if missing (~1.1 GB, resumable, mirror fallback,
+   SHA-256 checked against the upstream LFS digest);
+3. starts `llama-server` on the first free port near 8099 with device-tuned threads;
+4. names with the offline semantic engine first, asking the model only about bindings the
+   engine left unnamed;
+5. stops the server it started when the job ends (`--keep-server` keeps it).
+
+If the runtime is missing, the download fails, or you pass `--no-download`, the run degrades to
+offline semantic naming with a warning instead of failing.
 
 Run it without installing: `node bin/unminify.js …` (Node ≥ 20, no native deps).
 
@@ -45,11 +72,13 @@ Functionality name: **`rename`**. It renames variables, parameters, functions an
 what the code does — offline, with no model required:
 
 ```bash
-unminify rename app.min.js -o named/          # explicit
-unminify app.min.js --rename semantic         # same engine, normal pipeline
+unminify rename                               # cwd, default model, auto-download/server
+unminify rename app.min.js -o named/          # explicit target
+unminify app.min.js --rename semantic         # offline engine only, no model
 unminify app.min.js --explain                 # print every decision + evidence
-unminify app.min.js --rename llm --model qwenx  # model replaces the offline proposals
+unminify app.min.js --rename llm --model qwenx --llm-override   # model overrides semantics
 unminify app.min.js --rename off              # disable
+unminify rename --no-download                 # never fetch weights
 ```
 
 Evidence used (all syntactic; no execution):

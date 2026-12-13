@@ -13,3 +13,6 @@ jobs:
       - run: npm install --no-audit --no-fund
       - run: npm test
       - run: node bin/unminify.js fixtures/semantic -o /tmp/out --explain
+      - run: npm install -g .
+      - run: unminify --version
+      - run: unminify rename fixtures/semantic -o /tmp/named --rename semantic --no-download
