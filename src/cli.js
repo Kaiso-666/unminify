@@ -75,6 +75,7 @@ export async function main(argv) {
       case '--rename': opts.rename = need(a); break;
       case '--all-names': opts.allNames = true; break;
       case '--min-confidence': opts.minConfidence = Number(need(a)); break;
+      case '--mirror': process.env.UNMINIFY_HF_MIRROR = need(a); break;
       case '--explain': opts.explain = true; break;
       case '--rename-exports': opts.renameExports = true; break;
       case '--indent': opts.indent = Number(need(a)); break;

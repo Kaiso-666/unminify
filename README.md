@@ -130,7 +130,7 @@ repo = "Qwen/Qwen2.5-Coder-1.5B-Instruct-GGUF"
 file = "qwen2.5-coder-1.5b-instruct-q4_k_m.gguf"
 context = 4096
 temperature = 0.1
-# host = "http://127.0.0.1:8080"
+# host = "http://127.0.0.1:8099"
 ```
 
 ### Chosen model for this device
@@ -144,7 +144,7 @@ lower-memory fallback.
 pkg install llama-cpp
 unminify models download qwenx        # resumable, GGUF magic + size verified
 # optional: aria2c -c -x 8 -s 8 -k 1M -o <file>.gguf.part <hf-url>   (parallel resume)
-./scripts/serve.sh                    # llama-server on 127.0.0.1:8080, 4 threads, 4k ctx
+./scripts/serve.sh                    # llama-server on 127.0.0.1:8099, 4 threads, 4k ctx
 unminify models benchmark qwenx
 unminify rename ./project --model qwenx --rename llm
 ```

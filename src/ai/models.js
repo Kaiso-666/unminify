@@ -61,6 +61,12 @@ export async function modelStatus(alias, cfg) {
   }
 }
 
+export function buildModelUrl(m, mirror) {
+  if (m.url) return m.url;
+  const base = (mirror || 'https://huggingface.co').replace(/\/$/, '');
+  return `${base}/${m.repo}/resolve/main/${m.file}`;
+}
+
 export async function downloadModel(alias, cfg, log = console) {
   const m = cfg.models[alias];
   if (!m) throw new Error(`unknown model alias: ${alias}`);
@@ -69,7 +75,7 @@ export async function downloadModel(alias, cfg, log = console) {
     if (!st.installed) throw new Error(`local model missing: ${m.local}`);
     return st;
   }
-  const url = m.url || `https://huggingface.co/${m.repo}/resolve/main/${m.file}`;
+  const url = buildModelUrl(m, process.env.UNMINIFY_HF_MIRROR);
   await fs.mkdir(modelDir(), { recursive: true });
   const dest = modelPath(alias, cfg);
   const part = dest + '.part';
@@ -144,7 +150,9 @@ export async function inspectGguf(p) {
   const fh = await fs.open(p, 'r');
   try {
     const st = await fh.stat();
-    const buf = Buffer.alloc(Math.min(st.size, 4 * 1024 * 1024));
+    // GGUF metadata for code LLMs (big tokenizer + merges) can exceed 4 MB;
+    // 32 MB covers it without streaming complexity, inspect is a rare command
+    const buf = Buffer.alloc(Math.min(st.size, 32 * 1024 * 1024));
     await fh.read(buf, 0, buf.length, 0);
     let o = 0;
     const magic = buf.toString('ascii', 0, 4);
@@ -193,9 +201,12 @@ function readVal(buf, type, getO, setO) {
       const at = buf.readUInt32LE(o); o += 4; need(8);
       const len = Number(buf.readBigUInt64LE(o)); o += 8;
       const arr = [];
-      for (let i = 0; i < len && i < 64; i++) {
+      // every element must advance the cursor even when we only keep a few:
+      // tokenizer arrays have ~150k entries and drive all later offsets
+      for (let i = 0; i < len; i++) {
         const r = readVal(buf, at, () => o, (n) => { o = n; });
-        o = r.next; arr.push(r.value);
+        o = r.next;
+        if (i < 64) arr.push(r.value);
       }
       setO(o); return { value: arr, next: o };
     }
