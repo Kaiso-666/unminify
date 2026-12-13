@@ -13,6 +13,7 @@ which are then re-checked against the AST before anything is written.
 | --- | --- |
 | Phase 1 static pipeline (scan, detect, source maps, split, reindent, deps) | implemented |
 | Phase 2 model backend (llama.cpp HTTP, aliases, download, GGUF inspect, benchmark) | implemented, **model run not verified on this device** |
+| Phase 2b semantic renaming (offline, no model) | implemented — see below |
 | Phase 3 dependency permission policy + project symbol/dep graph | implemented (`ask`/`allow`/`deny`, enforced in the filesystem layer) |
 | Phase 4 validation, confidence, resume, reports, crash-safe state | implemented |
 | Phase 5 Android memory discipline (unit-split, 900 MB test, no whole-file AST > 1 MB) | implemented, measured below |
@@ -21,7 +22,8 @@ which are then re-checked against the AST before anything is written.
 ## Usage
 
 ```bash
-unminify app.min.js                     # static: format + dependency report
+unminify app.min.js                     # static format + semantic names + dependency report
+unminify rename ./project -o ./named    # semantic renaming only
 unminify ./project -o ./restored        # whole tree
 unminify app.min.js --model qwenx       # + local model name proposals
 unminify ./project --dependency-policy ask
@@ -36,6 +38,45 @@ unminify models benchmark qwenx
 Run it without installing: `node bin/unminify.js …` (Node ≥ 20, no native deps).
 
 Exit codes: `0` ok, `1` failure/blocked, `2` usage.
+
+## Semantic renaming
+
+Functionality name: **`rename`**. It renames variables, parameters, functions and classes from
+what the code does — offline, with no model required:
+
+```bash
+unminify rename app.min.js -o named/          # explicit
+unminify app.min.js --rename semantic         # same engine, normal pipeline
+unminify app.min.js --explain                 # print every decision + evidence
+unminify app.min.js --rename llm --model qwenx  # model replaces the offline proposals
+unminify app.min.js --rename off              # disable
+```
+
+Evidence used (all syntactic; no execution):
+
+| evidence | example | inferred name |
+| --- | --- | --- |
+| imported symbol | `import {calculate as _0xc}` | `calculate` |
+| URL literal | `"https://api.example.com/users"`, `fetch(url + "/" + id)` | `API_URL`, `userId`, `fetchUsers` |
+| API chain | `fetch`, `response.json()`, `localStorage.getItem("auth-token")` | `response`, `payload`, `authToken` |
+| DOM call | `document.querySelector("#app")` | `appElement` |
+| event role | 2nd arg of `addEventListener("click", …)` | handler `handleClick`, param `event` |
+| boolean return | `return items.length > 0` | `hasItems` |
+| callback role | `.map(fn)` | `item`, `index`, `array` |
+| operator role | `total += i`, `i++`, `a*b` | `total`, `index`, `multiply`, `factor` |
+| property usage | `x.userId`, `this._x[key]` | `userId`, `key` |
+| class shape | methods `get`/`set`, `render`, `fetch` | `Store`, `View`, `ApiClient` |
+
+Rules: exports stay API-locked (`--rename-exports` opts out); member/method names are never
+touched; a name must be collision-free and shadow-free; every applied rename is re-parsed and
+checked with a binding-normalised AST fingerprint, otherwise it is rolled back per unit.
+Confidence and alternatives per binding go to `.unminify/names.json`.
+
+`--rename auto` (default) uses the model when one is reachable, otherwise the offline engine;
+the offline proposals are also passed to the model as hints so both agree on vocabulary.
+
+Semantic renaming runs on files up to 1.5 MB. The 9 MB case keeps the fast formatting path and
+reports `semantic-skipped:size` rather than silently doing nothing.
 
 ## How it works
 
@@ -70,6 +111,7 @@ restored/
     ├── symbols.json            # bindings + inferred renames + imports/exports
     ├── dependencies.json       # resolved / unresolved / denied / external
     ├── confidence.json         # per-rename score + evidence
+    ├── names.json              # applied + skipped names, alternatives, reasons
     ├── restoration-report.md   # measured run results
     ├── state.json              # resume state (crash-safe)
     └── audit.log               # every read/write/model call
@@ -110,5 +152,9 @@ Benchmarks measured on the target device are printed by `test/big.test.js`.
 - Reindent is not a full pretty-printer (no line wrapping of long expressions).
 - Minified files under 1 MB get whole-file scope analysis; larger files only get locals renamed,
   because cross-unit program-scope renames cannot be proven safe without a whole-file AST.
+- Class **fields** (`this._0x14`) and method names are not renamed: they are part of the object's
+  public shape and the structural validator intentionally treats property names as identity.
+- Semantic names are inferences with evidence, not recovered identifiers; `names.json` records
+  the reasoning and confidence for each one.
 - Bundler-specific deobfuscation (Webpack module extraction, string-array folding) is not
   implemented yet; bundles are formatted and mapped, not un-bundled.

@@ -82,6 +82,27 @@ export function buildDependencies(ctx) {
   };
 }
 
+export function buildNames(ctx) {
+  const files = {};
+  for (const f of ctx.files) {
+    const applied = f.renames || [];
+    const skipped = f.semanticSkipped || [];
+    if (!applied.length && !skipped.length) continue;
+    files[f.rel] = {
+      applied: applied.map((r) => ({
+        from: r.from, to: r.to, kind: r.kind, score: r.score, class: r.class,
+        source: r.source || 'semantic', evidence: r.evidence,
+        alternatives: (r.alternatives || []).map((a) => ({ name: a.name, score: a.score, evidence: a.evidence })),
+      })),
+      skipped: skipped.slice(0, 200),
+    };
+  }
+  return {
+    method: 'static evidence: AST usage + API roles + type shape; every applied name passed the structural validator',
+    files,
+  };
+}
+
 export function buildConfidence(ctx) {
   const out = {};
   for (const f of ctx.files) {

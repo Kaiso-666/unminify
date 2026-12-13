@@ -5,7 +5,8 @@ with interfaces for 4–6.
 
 ## Measured (this device: Galaxy A52Q/Termux, Node 24, 5.5 GB RAM)
 - 9.2 MB minified JS, static mode, heap capped at 900 MB:
-  **5.0 s, peak RSS 764 MB**, 136 701 units, output 11.7 MB, all 56 tests pass.
+  **5–7 s, peak RSS ~760 MB**, 136 701 units, output 11.7 MB; all 66 tests pass.
+- Semantic renaming on the golden fixture: 24/26 mangled bindings named, 0 validator failures.
 - Small project (2 files): 0.2 s, peak RSS 42 MB.
 - Lexer: 9.2 MB / 2.73 M tokens in 1.5 s. Reindent: 2.2 s.
 
@@ -33,6 +34,19 @@ with interfaces for 4–6.
   downloaded (upstream q4_k_m resolves, content-length 1 117 320 768 B).
 - Lua/Python/TS/Java parsers (Phase 6): detect-only, files copied verbatim and flagged.
 - Behaviour equivalence: deliberately not run (executing untrusted input is out of scope).
+
+## Semantic renaming (feature `rename`)
+- `src/naming/facts.js` — per-binding evidence: init type, API chain, literals, call-site role,
+  property usage, operator role, class shape, function body behaviour.
+- `src/naming/vocab.js` — API/role tables, tokenizer, pluralisation, style.
+- `src/naming/candidates.js` — weighted candidate names (evidence, not guesswork).
+- `src/naming/engine.js` — two passes, dictionary consistency, scope-collision filter.
+- Applied through the existing binding-exact renamer + fingerprint validator (rollback per unit).
+- Golden fixture `fixtures/semantic` reconstructs: `fetchUsers(userId)`, `response`, `payload`,
+  `hasItems`, `appElement`, `handle` event params, `total`, `index`, `multiply`, `getAuthToken`,
+  `authToken`, `Store`, `items`, `item`, `API_URL`.
+- Determinism + idempotence covered by tests; already-readable names are never churned.
+- Known limit: `this._0x...` fields and method names stay (public shape / validator identity).
 
 ## Next
 - Bundler-aware deobfuscation (Webpack module table extraction, string-array folding).

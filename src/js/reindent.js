@@ -156,7 +156,11 @@ function needsSpace(prev, tok, src, stack, prevPrefix, isPrefix, idx, sig, terna
     }
     if (nv === '?') return true;
     if (nv === ':') return ternary > 0 ? true : (stack[stack.length - 1] === '{' ? false : true);
-    if (nv === '++' || nv === '--') return !isPrefix && !(pv === '(' || pv === '[' || pv === '{' || pv === ',' || pv === ';');
+    if (nv === '++' || nv === '--') {
+      if (!isPrefix) return false;                       // postfix: i++
+      return !(pv === '(' || pv === '[' || pv === '{' || pv === ',' || pv === ';' || pv === '=');
+    }
+    if (nv === '!' || nv === '~') return pw || pv === ')' || pv === ']' || pv === '}';
     if (NO_SPACE_BEFORE.has(nv)) return false;
     return true;
   }

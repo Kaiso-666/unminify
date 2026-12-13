@@ -52,9 +52,9 @@ test('end to end with mock model: renamed, validated, documented', async () => {
   assert.match(md, /inferred/);
 });
 
-test('static mode never invents names', async () => {
+test('static mode never invents names when renaming is off', async () => {
   const out = await tmp();
-  const { ctx } = await runFixture(out);
+  const { ctx } = await runFixture(out, { rename: 'off' });
   const app = ctx.files.find((f) => f.rel.endsWith('app.min.js'));
   assert.equal(app.status, 'formatted');
   assert.equal(app.renames.length, 0);
@@ -88,7 +88,7 @@ test('duplicate inputs are processed once', async () => {
   await fs.writeFile(path.join(dir, 'a.js'), 'var a=1;');
   await fs.writeFile(path.join(dir, 'b.js'), 'var a=1;');
   const out = await tmp();
-  const { ctx } = await run({ target: dir, output: out, model: 'none', cfg: { models: {} }, log, policy: 'deny' });
+  const { ctx } = await run({ target: dir, output: out, model: 'none', cfg: { models: {} }, log, policy: 'deny', rename: 'off' });
   const statuses = ctx.files.map((f) => f.status).sort();
   assert.deepEqual(statuses, ['duplicate', 'formatted']);
 });

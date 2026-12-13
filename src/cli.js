@@ -30,6 +30,10 @@ OPTIONS
       --force                  reprocess even if state matches; allow overwrite
       --no-sourcemap           ignore source maps
       --no-ai                  alias for --model none
+      --rename MODE            auto | semantic | llm | off (default auto)
+      --all-names              also rename identifiers that are not mangled
+      --min-confidence N       minimum evidence score for a semantic name (default 0.3)
+      --explain                print every name decision with its evidence
       --rename-exports         allow renaming exported bindings (breaks API names)
       --indent N               indent width for reindent (default 2)
       --chunk-chars N          target chunk size for model calls (default 4000)
@@ -68,6 +72,10 @@ export async function main(argv) {
       case '--force': opts.force = true; break;
       case '--no-sourcemap': opts.noSourcemap = true; break;
       case '--no-ai': opts.model = 'none'; break;
+      case '--rename': opts.rename = need(a); break;
+      case '--all-names': opts.allNames = true; break;
+      case '--min-confidence': opts.minConfidence = Number(need(a)); break;
+      case '--explain': opts.explain = true; break;
       case '--rename-exports': opts.renameExports = true; break;
       case '--indent': opts.indent = Number(need(a)); break;
       case '--chunk-chars': opts.chunkChars = Number(need(a)); break;
@@ -84,6 +92,14 @@ export async function main(argv) {
 
   if (pos[0] === 'models') return await modelsCmd(pos.slice(1), { cfg, log, opts });
 
+  // `unminify rename <target>` = semantic renaming with a rename-oriented output dir
+  if (pos[0] === 'rename') {
+    pos.shift();
+    if (!pos[0]) throw new Error('rename needs a file or directory');
+    opts.rename = 'semantic';
+    if (!opts.output) opts.output = 'renamed';
+  }
+
   if (reportOnly) {
     const dir = path.resolve(opts.output || 'restored');
     const p = path.join(dir, '.unminify/restoration-report.md');
@@ -94,6 +110,7 @@ export async function main(argv) {
   const target = pos[0];
   if (!target) { process.stderr.write(HELP); return 2; }
   if (opts.policy && !['ask', 'allow', 'deny'].includes(opts.policy)) throw new Error(`invalid --dependency-policy ${opts.policy}`);
+  if (opts.rename && !['auto', 'semantic', 'llm', 'off'].includes(opts.rename)) throw new Error(`invalid --rename ${opts.rename}`);
   if (opts.jobs && opts.jobs > 1) log.warn('--jobs > 1 is not memory-safe on this target; running sequentially');
 
   opts.confirm = await makeConfirmer(opts);
@@ -132,9 +149,19 @@ export async function main(argv) {
   log.raw(`  denied deps:           ${totals.denied}`);
   log.raw(`  elapsed:               ${totals.ms} ms`);
   log.raw(`  peak RSS:              ${(totals.peakRss / 1048576).toFixed(0)} MB`);
+  if (opts.explain) {
+    log.raw('');
+    log.raw('name decisions:');
+    const rows = [];
+    for (const f of ctx.files) for (const r of f.renames) {
+      rows.push({ file: f.rel, from: r.from, to: r.to, score: String(r.score), class: r.class, evidence: (r.evidence || []).join(',') });
+    }
+    if (rows.length) log.raw(table(rows.slice(0, 400), ['file', 'from', 'to', 'score', 'class', 'evidence']));
+  }
   if (!opts.dryRun) {
     log.raw('');
     log.raw(`  report: ${path.join(ctx.outRoot, '.unminify/restoration-report.md')}`);
+    log.raw(`  names:  ${path.join(ctx.outRoot, '.unminify/names.json')}`);
   }
   return totals.validationFailures && !totals.written ? 1 : 0;
 }

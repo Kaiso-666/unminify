@@ -14,7 +14,8 @@ import { validateRenamed, validateSource } from '../js/validate.js';
 import { findSourceMap, recoverSources } from '../sourcemap.js';
 import { extractDeps, resolveDeps } from '../deps.js';
 import { createBackend } from '../ai/backend.js';
-import { writeFileIn, writeJson, safeRel, buildManifest, buildSymbols, buildDependencies, buildConfidence, buildReport, buildUnminifyMd } from '../output.js';
+import { semanticRenames, semanticEligible } from '../naming/engine.js';
+import { writeFileIn, writeJson, safeRel, buildManifest, buildSymbols, buildDependencies, buildConfidence, buildNames, buildReport, buildUnminifyMd } from '../output.js';
 
 const VERSION = '0.1.0';
 const MAX_UNIT_MERGE = 12;
@@ -58,6 +59,7 @@ export async function run(opts) {
   const depsByFile = {};
   const depAgg = { resolved: [], unresolved: [], denied: [], external: [] };
   const dictionary = {};
+  const semanticDict = new Map();
   let renamesTotal = 0;
   let renamesRejected = 0;
   let validationFailures = 0;
@@ -85,7 +87,7 @@ export async function run(opts) {
       } catch { /* output missing: reprocess */ }
     }
 
-    const rec = await processFile(f, { sc, outRoot, backend, opts, log, policy, dictionary, audit });
+    const rec = await processFile(f, { sc, outRoot, backend, opts, log, policy, dictionary, semanticDict, audit });
     written += rec.written ? 1 : 0;
     renamesTotal += rec.renames.length;
     renamesRejected += rec.rejected || 0;
@@ -134,7 +136,7 @@ export async function run(opts) {
     model: opts.model || null,
     backend: backend ? backend.kind : 'static',
     policy,
-    options: { jobs: opts.jobs ?? 1, resume: !!opts.resume, sourcemap: !opts.noSourcemap, chunkChars: opts.chunkChars ?? 4000, renameExports: !!opts.renameExports },
+    options: { rename: opts.rename || 'auto', allNames: !!opts.allNames, minConfidence: opts.minConfidence ?? 0.3, jobs: opts.jobs ?? 1, resume: !!opts.resume, sourcemap: !opts.noSourcemap, chunkChars: opts.chunkChars ?? 4000, renameExports: !!opts.renameExports },
     totals,
     files: ctxFiles,
     depsByFile,
@@ -151,6 +153,7 @@ export async function run(opts) {
     await writeJson(outRoot, '.unminify/symbols.json', buildSymbols(ctx));
     await writeJson(outRoot, '.unminify/dependencies.json', buildDependencies(ctx));
     await writeJson(outRoot, '.unminify/confidence.json', buildConfidence(ctx));
+    await writeJson(outRoot, '.unminify/names.json', buildNames(ctx));
     await writeFileIn(outRoot, '.unminify/restoration-report.md', buildReport(ctx));
     await writeFileIn(outRoot, 'UNMINIFY.md', buildUnminifyMd(ctx));
     await audit({ op: 'meta', files: ctxFiles.length, totals });
@@ -164,7 +167,7 @@ async function loadState(p) {
 }
 
 async function processFile(f, env) {
-  const { sc, outRoot, backend, opts, log, policy, dictionary, audit } = env;
+  const { sc, outRoot, backend, opts, log, policy, dictionary, semanticDict, audit } = env;
   const text = await fs.readFile(f.abs, 'utf8');
   await audit({ op: 'read', path: f.rel, size: f.size });
 
@@ -264,8 +267,61 @@ async function processFile(f, env) {
   base.symbols = facts.symbols;
   base.deps = facts.deps;
 
-  // 3) optional model naming, chunk by chunk
-  if (backend) {
+  // 3) naming: semantic engine (offline) and/or a model on top of it
+  const renameMode = opts.rename || 'auto';
+  const wantSemantic = renameMode === 'auto' || renameMode === 'semantic';
+  const wantModel = !!backend && (renameMode === 'auto' || renameMode === 'llm');
+  let sem = null;
+  if (wantSemantic) {
+    const elig = semanticEligible(text, opts);
+    if (!elig.ok) base.actions.push('semantic-skipped:size');
+    else {
+      sem = semanticRenames({
+        file: f.rel, parsed, dictionary: semanticDict,
+        opts: { programRename: whole, minScore: opts.minConfidence ?? 0.3, allNames: !!opts.allNames },
+      });
+      base.actions.push(`semantic-names:${sem.records.length}`);
+      base.semanticSkipped = sem.skipped;
+    }
+  }
+
+  const semRecs = new Map();
+  for (const r of (sem && sem.records) || []) semRecs.set(r.unit + '\u0000' + r.from, r);
+
+  const applyUnit = (u, proposals, source) => {
+    const count = proposals instanceof Map ? proposals.size : proposals ? Object.keys(proposals).length : 0;
+    if (!count) return;
+    const r = applyRenames(u.text, u.ast, proposals, { renameExports: opts.renameExports, locked: tokenLocks, programRename: whole });
+    base.rejected += r.rejected.length;
+    if (!r.changed) { u.final = u.text; return; }
+    const v = validateRenamed(u.ast, r.code);
+    if (!v.ok) {
+      base.actions.push(`rejected-unit:${v.reason}`);
+      u.final = u.text;
+      return;
+    }
+    u.final = r.code;
+    for (const a of r.applied) {
+      const sr = source === 'semantic' ? semRecs.get(u + '\u0000' + a.from) : null;
+      if (sr) {
+        const score = Math.min(0.95, Math.round((sr.score + 0.05) * 100) / 100);
+        base.renames.push({
+          from: a.from, to: a.to, kind: a.kind, score,
+          class: score >= 0.75 ? 'high' : score >= 0.5 ? 'medium' : 'low',
+          evidence: [...sr.evidence, 'validator=pass'], alternatives: sr.alternatives, source: 'semantic',
+        });
+      } else {
+        const b = u.bindings && u.bindings.get(a.from);
+        const score = scoreRename(b, a);
+        const ev = [`kind=${a.kind}`, `refs=${b ? b.refs : 0}`, 'validator=pass'];
+        if (b && b.hint) ev.push(`literal=${b.hint}`);
+        base.renames.push({ from: a.from, to: a.to, kind: a.kind, score, class: score >= 0.75 ? 'high' : score >= 0.5 ? 'medium' : 'low', evidence: ev, source });
+      }
+      dictionary[a.to] = a.kind;
+    }
+  };
+
+  if (wantModel) {
     const groups = groupUnits(parsed, opts.chunkChars ?? 4000);
     for (const g of groups) {
       const syms = [];
@@ -276,7 +332,8 @@ async function processFile(f, env) {
           if (seen.has(s.name)) continue;
           if (!whole && s.program) continue; // split mode never renames program-scope bindings
           seen.add(s.name);
-          syms.push(s);
+          const hint = sem && sem.byUnit.get(u) && sem.byUnit.get(u).get(s.name);
+          syms.push(hint ? { ...s, hint } : s);
         }
       }
       if (!syms.length) continue;
@@ -295,27 +352,17 @@ async function processFile(f, env) {
         continue;
       }
       const proposals = res.renames || {};
+      const hasModel = Object.keys(proposals).length > 0;
       for (const u of g) {
         if (u.error) continue;
-        const r = applyRenames(u.text, u.ast, proposals, { renameExports: opts.renameExports, locked: tokenLocks, programRename: whole });
-        base.rejected += r.rejected.length;
-        if (!r.changed) { u.final = u.text; continue; }
-        const v = validateRenamed(u.ast, r.code);
-        if (!v.ok) {
-          base.actions.push(`rejected-unit:${v.reason}`);
-          u.final = u.text;
-          continue;
-        }
-        u.final = r.code;
-        for (const a of r.applied) {
-          const b = u.bindings && u.bindings.get(a.from);
-          const score = scoreRename(b, a);
-          const ev = [`kind=${a.kind}`, `refs=${b ? b.refs : 0}`, 'validator=pass'];
-          if (b && b.hint) ev.push(`literal=${b.hint}`);
-          base.renames.push({ from: a.from, to: a.to, kind: a.kind, score, class: score >= 0.75 ? 'high' : score >= 0.5 ? 'medium' : 'low', evidence: ev });
-          dictionary[a.to] = a.kind;
-        }
+        if (hasModel) applyUnit(u, proposals, 'llm');
+        else applyUnit(u, sem && sem.byUnit.get(u), 'semantic');
       }
+    }
+  } else if (sem) {
+    for (const u of parsed) {
+      if (u.error) continue;
+      applyUnit(u, sem.byUnit.get(u), 'semantic');
     }
   }
 

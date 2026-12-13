@@ -77,7 +77,8 @@ export function applyRenames(src, ast, proposals, opts = {}) {
       const prio = p && ((p.type === 'Property' && p.shorthand) || p.type === 'ImportSpecifier' || p.type === 'ExportSpecifier') ? 2 : 1;
       if (!prev || prio > prev.prio) {
         if (prev && prev.e !== id.end) { ok = false; break; }
-        const e = { s: id.start, e: id.end, text, prio };
+        const collapse = p && p.type === 'ImportSpecifier' && text === nn && p.imported.start < id.start && src.slice(p.imported.start, p.imported.end) === nn;
+        const e = { s: collapse ? p.imported.start : id.start, e: id.end, text, prio };
         edits.set(id.start, e);
         local.set(id.start, e);
       }
@@ -103,9 +104,10 @@ function rewrite(id, p, nn, src) {
   }
   if (p.type === 'ImportSpecifier' && p.local === id) {
     const hasAlias = /^\s*as\b/.test(src.slice(p.imported.end, p.local.start));
-    if (hasAlias) return nn;
     const imp = src.slice(p.imported.start, p.imported.end);
-    return imp === nn ? nn : `${imp} as ${nn}`;
+    if (hasAlias && imp !== nn) return nn;       // keep external name, rename local
+    if (imp === nn) return nn;                    // collapse `x as x`
+    return `${imp} as ${nn}`;
   }
   if (p.type === 'ExportSpecifier' && p.local === id) {
     const hasAlias = p.exported && /^\s*as\b/.test(src.slice(id.end, p.exported.start));
