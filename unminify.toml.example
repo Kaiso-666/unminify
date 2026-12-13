@@ -1,0 +1,10 @@
+# copy to ~/.config/unminify/config.toml or ./unminify.toml
+[models.qwenx]
+repo = "Qwen/Qwen2.5-Coder-1.5B-Instruct-GGUF"
+file = "qwen2.5-coder-1.5b-instruct-q4_k_m.gguf"
+context = 4096
+temperature = 0.1
+host = "http://127.0.0.1:8080"
+
+[models.mock]
+local = ""

@@ -1,0 +1,17 @@
+{
+  "name": "unminify",
+  "version": "0.1.0",
+  "type": "module",
+  "bin": {
+    "unminify": "./bin/unminify.js"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.js"
+  },
+  "dependencies": {
+    "acorn": "^8.15.0"
+  }
+}
