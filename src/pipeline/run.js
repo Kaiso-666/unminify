@@ -288,7 +288,7 @@ async function processFile(f, env) {
   const semRecs = new Map();
   for (const r of (sem && sem.records) || []) semRecs.set(r.unit + '\u0000' + r.from, r);
 
-  const applyUnit = (u, proposals, source) => {
+  const applyUnit = (u, proposals, source, modelKeys) => {
     const count = proposals instanceof Map ? proposals.size : proposals ? Object.keys(proposals).length : 0;
     if (!count) return;
     const r = applyRenames(u.text, u.ast, proposals, { renameExports: opts.renameExports, locked: tokenLocks, programRename: whole });
@@ -302,7 +302,8 @@ async function processFile(f, env) {
     }
     u.final = r.code;
     for (const a of r.applied) {
-      const sr = source === 'semantic' ? semRecs.get(u + '\u0000' + a.from) : null;
+      const fromModel = modelKeys ? modelKeys.has(a.from) : source === 'llm';
+      const sr = !fromModel ? semRecs.get(u + '\u0000' + a.from) : null;
       if (sr) {
         const score = Math.min(0.95, Math.round((sr.score + 0.05) * 100) / 100);
         base.renames.push({
@@ -352,11 +353,13 @@ async function processFile(f, env) {
         continue;
       }
       const proposals = res.renames || {};
-      const hasModel = Object.keys(proposals).length > 0;
+      const modelKeys = new Set(Object.keys(proposals));
       for (const u of g) {
         if (u.error) continue;
-        if (hasModel) applyUnit(u, proposals, 'llm');
-        else applyUnit(u, sem && sem.byUnit.get(u), 'semantic');
+        // model overrides semantic where it speaks; semantic fills the gaps
+        const base = sem && sem.byUnit.get(u) ? Object.fromEntries(sem.byUnit.get(u)) : {};
+        const merged = { ...base, ...proposals };
+        if (Object.keys(merged).length) applyUnit(u, merged, modelKeys.size ? 'llm' : 'semantic', modelKeys);
       }
     }
   } else if (sem) {
