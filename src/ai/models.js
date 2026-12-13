@@ -94,6 +94,14 @@ export async function downloadModel(alias, cfg, log = console) {
   } finally {
     await fh.close();
   }
+  // verify against the upstream LFS digest when available: size alone is not integrity
+  const sha256 = await hashFile(part);
+  const expect = await upstreamLfsSha(m.repo, m.file);
+  if (expect && sha256 !== expect) {
+    await fs.rm(dest, { force: true });
+    throw new Error(`checksum mismatch for ${m.file}: local ${sha256.slice(0, 16)}… upstream ${expect.slice(0, 16)}… (partial kept at ${part})`);
+  }
+
   const head = Buffer.alloc(4);
   const rf = await fs.open(part, 'r');
   await rf.read(head, 0, 4, 0);
@@ -102,19 +110,34 @@ export async function downloadModel(alias, cfg, log = console) {
   if (total && written !== total) throw new Error(`size mismatch: got ${written}, expected ${total}`);
   await fs.rename(part, dest);
   const st = await fs.stat(dest);
+  return { alias, path: dest, size: st.size, sha256, verified: expect ? 'lfs-sha256' : 'size+magic', url };
+}
+
+export async function hashFile(p) {
   const h = crypto.createHash('sha256');
-  const fh2 = await fs.open(dest, 'r');
+  const fh = await fs.open(p, 'r');
   try {
     const buf = Buffer.allocUnsafe(1 << 20);
     let pos = 0;
     for (;;) {
-      const { bytesRead } = await fh2.read(buf, 0, buf.length, pos);
+      const { bytesRead } = await fh.read(buf, 0, buf.length, pos);
       if (!bytesRead) break;
       h.update(buf.subarray(0, bytesRead));
       pos += bytesRead;
     }
-  } finally { await fh2.close(); }
-  return { alias, path: dest, size: st.size, sha256: h.digest('hex'), url };
+  } finally { await fh.close(); }
+  return h.digest('hex');
+}
+
+export async function upstreamLfsSha(repo, file) {
+  if (!repo || !file) return null;
+  try {
+    const res = await fetch(`https://huggingface.co/api/models/${repo}/tree/main?recursive=true`);
+    if (!res.ok) return null;
+    const list = await res.json();
+    const hit = (list || []).find((x) => x.path === file);
+    return (hit && hit.lfs && hit.lfs.oid) || null;
+  } catch { return null; }
 }
 
 export async function inspectGguf(p) {
