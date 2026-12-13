@@ -66,7 +66,7 @@ export function buildModelUrl(m, mirror) {
   return `${base}/${m.repo}/resolve/main/${m.file}`;
 }
 
-export async function downloadModel(alias, cfg, log = console) {
+export async function downloadModel(alias, cfg, log = console, _opts = {}) {
   const m = cfg.models[alias];
   if (!m) throw new Error(`unknown model alias: ${alias}`);
   if (m.local) {
@@ -83,21 +83,57 @@ export async function downloadModel(alias, cfg, log = console) {
 
   const headers = {};
   if (start > 0) headers.Range = `bytes=${start}-`;
-  const res = await fetch(url, { headers, redirect: 'follow' });
+  // A throttled CDN is worse than a failure: abort when throughput stays below
+  // 600 KB/s for 15 s, then retry through the configured mirror once.
+  const minRate = _opts.minRate ?? 600 * 1024;
+  const windowMs = _opts.windowMs ?? 15_000;
+  const ctrl = new AbortController();
+  let res;
+  try {
+    res = await fetch(url, { headers, redirect: 'follow', signal: ctrl.signal });
+  } catch (e) {
+    ctrl.abort();
+    throw e;
+  }
   if (!res.ok && res.status !== 206) throw new Error(`download failed: HTTP ${res.status} ${url}`);
 
   const total = res.headers.get('content-length') ? Number(res.headers.get('content-length')) + start : null;
   const resuming = start > 0 && res.status === 206;
   const fh = await fs.open(part, resuming ? 'a' : 'w');
   let written = resuming ? start : 0;
+  let lastSample = written;
+  let lastAt = Date.now();
+  let stalled = false;
+  const timer = setInterval(() => {
+    const now = Date.now();
+    const rate = (written - lastSample) / ((now - lastAt) / 1000);
+    if (rate < minRate) {
+      stalled = true;
+      ctrl.abort();
+    }
+    lastSample = written;
+    lastAt = now;
+  }, windowMs);
   try {
     for await (const chunk of res.body) {
       await fh.write(chunk);
       written += chunk.length;
       if (log.info && written % (8 * 1024 * 1024) < chunk.length) log.info(`downloaded ${(written / 1048576).toFixed(1)} MB${total ? '/' + (total / 1048576).toFixed(1) : ''}`);
     }
+  } catch (e) {
+    if (!stalled) throw e;
   } finally {
+    clearInterval(timer);
     await fh.close();
+  }
+  if (stalled) {
+    const explicit = process.env.UNMINIFY_HF_MIRROR;
+    if (!explicit && !m.url && !_opts.noFallback) {
+      log.warn?.(`download below ${(minRate / 1024).toFixed(0)} KB/s for ${windowMs / 1000}s; retrying via hf-mirror.com`);
+      process.env.UNMINIFY_HF_MIRROR = 'https://hf-mirror.com';
+      return downloadModel(alias, cfg, log, { ..._opts, noFallback: true, minRate: 0 });
+    }
+    throw new Error(`download stalled at ${(written / 1048576).toFixed(1)} MB; set UNMINIFY_HF_MIRROR or --mirror`);
   }
   // verify against the upstream LFS digest when available: size alone is not integrity
   const sha256 = await hashFile(part);

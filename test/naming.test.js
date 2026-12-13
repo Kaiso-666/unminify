@@ -105,3 +105,15 @@ test('--rename off leaves identifiers alone', async () => {
   assert.match(code, /_0x2b|_0x2\(/);
   assert.equal(ctx.files[0].renames.length, 0);
 });
+
+test('auto mode with a backend still applies semantic names (regression)', { timeout: 60000 }, async () => {
+  const out = await tmp();
+  const { ctx } = await run({
+    target: 'fixtures/semantic', output: out, model: 'mock',
+    cfg: { models: {} }, log, policy: 'deny', rename: 'auto',
+  });
+  const rec = ctx.files.find((f) => f.rel === 'app.min.js');
+  assert.equal(rec.status, 'restored');
+  assert.ok(rec.renames.length >= 20, `semantic names lost with a backend attached: ${rec.renames.length}`);
+  assert.ok(rec.renames.some((r) => r.source === 'semantic'));
+});

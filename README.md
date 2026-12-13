@@ -52,8 +52,9 @@ unminify models benchmark qwenx
 `unminify rename` needs no arguments and no running server:
 
 1. resolves the default model (`qwenx`, overridable with `-m` or `default_model` in config);
-2. downloads it from Hugging Face once if missing (~1.1 GB, resumable, mirror fallback,
-   SHA-256 checked against the upstream LFS digest);
+2. downloads it from Hugging Face once if missing (~1.1 GB, resumable, SHA-256 checked
+   against the upstream LFS digest; a CDN below 600 KB/s for 15 s is abandoned and retried
+   through hf-mirror.com, and `--mirror` sets any other host);
 3. starts `llama-server` on the first free port near 8099 with device-tuned threads;
 4. names with the offline semantic engine first, asking the model only about bindings the
    engine left unnamed;
