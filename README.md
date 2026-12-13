@@ -133,6 +133,22 @@ temperature = 0.1
 # host = "http://127.0.0.1:8080"
 ```
 
+### Chosen model for this device
+
+`qwenx` = **Qwen2.5-Coder-1.5B-Instruct Q5_K_M** (1.29 GB). It is the best quality that still
+fits the 6 GB target: 3B Q4_K_M needs ~2.1 GB of weights and swaps on a 720G, while 1.5B Q6/Q8
+leave no headroom for the KV cache and Android itself. `qwenx-fast` (Q4_K_M, 1.12 GB) is the
+lower-memory fallback.
+
+```bash
+pkg install llama-cpp
+unminify models download qwenx        # resumable, GGUF magic + size verified
+# optional: aria2c -c -x 8 -s 8 -k 1M -o <file>.gguf.part <hf-url>   (parallel resume)
+./scripts/serve.sh                    # llama-server on 127.0.0.1:8080, 4 threads, 4k ctx
+unminify models benchmark qwenx
+unminify rename ./project --model qwenx --rename llm
+```
+
 Inference expects a running `llama-server` (OpenAI-compatible `/v1/chat/completions`).
 The model is a backend detail: `--model mock` runs a deterministic placeholder backend used by
 the test suite, `--model none` is pure static mode.

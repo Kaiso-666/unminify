@@ -10,11 +10,19 @@ import { parseToml } from '../util/toml.js';
 export const BUILTIN = {
   qwenx: {
     repo: 'Qwen/Qwen2.5-Coder-1.5B-Instruct-GGUF',
+    file: 'qwen2.5-coder-1.5b-instruct-q5_k_m.gguf',
+    context: 4096,
+    temperature: 0.1,
+    runtime: 'llamacpp',
+    note: 'best quality that fits the 6 GB target (1.29 GB weights)',
+  },
+  'qwenx-fast': {
+    repo: 'Qwen/Qwen2.5-Coder-1.5B-Instruct-GGUF',
     file: 'qwen2.5-coder-1.5b-instruct-q4_k_m.gguf',
     context: 4096,
     temperature: 0.1,
     runtime: 'llamacpp',
-    note: 'reference alias; verify the file exists upstream before download',
+    note: 'lower-memory fallback (1.12 GB weights)',
   },
 };
 
@@ -74,8 +82,9 @@ export async function downloadModel(alias, cfg, log = console) {
   if (!res.ok && res.status !== 206) throw new Error(`download failed: HTTP ${res.status} ${url}`);
 
   const total = res.headers.get('content-length') ? Number(res.headers.get('content-length')) + start : null;
-  const fh = await fs.open(part, start > 0 && res.status === 206 ? 'a' : 'w');
-  let written = start;
+  const resuming = start > 0 && res.status === 206;
+  const fh = await fs.open(part, resuming ? 'a' : 'w');
+  let written = resuming ? start : 0;
   try {
     for await (const chunk of res.body) {
       await fh.write(chunk);
@@ -94,7 +103,17 @@ export async function downloadModel(alias, cfg, log = console) {
   await fs.rename(part, dest);
   const st = await fs.stat(dest);
   const h = crypto.createHash('sha256');
-  h.update(await fs.readFile(dest));
+  const fh2 = await fs.open(dest, 'r');
+  try {
+    const buf = Buffer.allocUnsafe(1 << 20);
+    let pos = 0;
+    for (;;) {
+      const { bytesRead } = await fh2.read(buf, 0, buf.length, pos);
+      if (!bytesRead) break;
+      h.update(buf.subarray(0, bytesRead));
+      pos += bytesRead;
+    }
+  } finally { await fh2.close(); }
   return { alias, path: dest, size: st.size, sha256: h.digest('hex'), url };
 }
 

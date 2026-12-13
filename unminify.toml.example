@@ -1,10 +1,14 @@
 # copy to ~/.config/unminify/config.toml or ./unminify.toml
 [models.qwenx]
 repo = "Qwen/Qwen2.5-Coder-1.5B-Instruct-GGUF"
-file = "qwen2.5-coder-1.5b-instruct-q4_k_m.gguf"
+file = "qwen2.5-coder-1.5b-instruct-q5_k_m.gguf"   # 1.29 GB, best fit for 6 GB RAM
 context = 4096
 temperature = 0.1
 host = "http://127.0.0.1:8080"
 
-[models.mock]
-local = ""
+[models.qwenx-fast]
+repo = "Qwen/Qwen2.5-Coder-1.5B-Instruct-GGUF"
+file = "qwen2.5-coder-1.5b-instruct-q4_k_m.gguf"   # 1.12 GB fallback
+context = 4096
+temperature = 0.1
+host = "http://127.0.0.1:8080"
